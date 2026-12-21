@@ -15,6 +15,7 @@ import type {
 	CompactionModelOverride,
 	DefaultProjectTrust,
 	FullscreenExitOutput,
+	InstallPreviewMode,
 	MermaidRenderingMode,
 	NoticeSettings,
 	PackageSource,
@@ -1042,6 +1043,12 @@ export class SettingsManager {
 		this.globalSettings.defaultProjectTrust = defaultProjectTrust;
 		this.markModified("defaultProjectTrust");
 		this.save();
+	}
+
+	/** When `pi install` shows the capability preview. */
+	getInstallPreview(): InstallPreviewMode {
+		const value = this.settings.installPreview;
+		return value === "conflicts-only" || value === "never" ? value : SETTINGS_DEFAULTS.installPreview;
 	}
 
 	getShellCommandPrefix(): string | undefined {

@@ -157,6 +157,7 @@ Resource paths in user settings resolve from the agent directory. Paths in proje
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `packages` | array | `[]` | npm, git, or local Pi package sources. See [Pi Packages](packages.md). |
+| `installPreview` | `"always" \| "conflicts-only" \| "never"` | `"always"` | When `pi install` shows the capability preview. `"never"` skips it, so no package code runs at install time. See [Preview a package's capabilities](packages.md#preview-a-packages-capabilities). |
 | `extensions` | `string[]` | `[]` | Extension files or directories. |
 | `skills` | `string[]` | `[]` | Skill files or directories. |
 | `prompts` | `string[]` | `[]` | Prompt-template files or directories. |

@@ -981,6 +981,52 @@ export class DefaultPackageManager implements PackageManager {
 		return true;
 	}
 
+	/** The settings entry's source string for the package `source` names, if it is configured in that scope. */
+	findConfiguredSource(source: string, options?: { local?: boolean }): string | undefined {
+		const scope: SourceScope = options?.local ? "project" : "user";
+		const settings =
+			scope === "project" ? this.settingsManager.getProjectSettings() : this.settingsManager.getGlobalSettings();
+		const match = (settings.packages ?? []).find((existing) => this.packageSourcesMatch(existing, source, scope));
+		return match ? this.getPackageSourceString(match) : undefined;
+	}
+
+	/**
+	 * Add `-path` exclusions (paths relative to the package root) to the configured package entry for
+	 * `source`, turning a string entry into the object form. Returns false when no entry matches.
+	 */
+	addPackageExclusions(
+		source: string,
+		exclusions: Partial<Record<ResourceType, string[]>>,
+		options?: { local?: boolean },
+	): boolean {
+		const scope: SourceScope = options?.local ? "project" : "user";
+		const settings =
+			scope === "project" ? this.settingsManager.getProjectSettings() : this.settingsManager.getGlobalSettings();
+		const packages = settings.packages ?? [];
+		const index = packages.findIndex((existing) => this.packageSourcesMatch(existing, source, scope));
+		if (index === -1) return false;
+		const existing = packages[index];
+		const entry: Exclude<PackageSource, string> =
+			typeof existing === "string" ? { source: existing } : { ...existing };
+		for (const resourceType of RESOURCE_TYPES) {
+			const paths = exclusions[resourceType] ?? [];
+			if (paths.length === 0) continue;
+			const current = entry[resourceType];
+			// `[]` already loads nothing of this type.
+			if (current !== undefined && current.length === 0) continue;
+			const additions = paths.map((path) => `-${path}`).filter((pattern) => !current?.includes(pattern));
+			entry[resourceType] = [...(current ?? []), ...additions];
+		}
+		const nextPackages = [...packages];
+		nextPackages[index] = entry;
+		if (scope === "project") {
+			this.settingsManager.setProjectPackages(nextPackages);
+		} else {
+			this.settingsManager.setPackages(nextPackages);
+		}
+		return true;
+	}
+
 	getInstalledPath(source: string, scope: "user" | "project"): string | undefined {
 		const parsed = this.parseSource(source);
 		if (parsed.type === "npm") {

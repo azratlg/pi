@@ -7,6 +7,7 @@ This page documents Pi's built-in command-line commands and options. Run `pi --h
 ```sh
 pi [options] [--] [@files...] [messages...]
 pi install <source> [options]
+pi info <source> [--json]
 pi remove <source> [options]
 pi uninstall <source> [options]
 pi update [target] [options]
@@ -264,6 +265,7 @@ See [Pi Packages](packages.md) for source formats, filtering, installation, and 
 | Task | Command |
 |---|---|
 | Install a package | `pi install <source>` |
+| Show what a package adds, without installing it | `pi info <source>` |
 | List configured packages | `pi list` |
 | Remove a package and its settings entry | `pi remove <source>` |
 | Configure which package resources load | `pi config` |
@@ -301,6 +303,8 @@ export PI_SELF_UPDATE_COMMAND="mise use -g npm:{packageName}@{version}"
 - `pi uninstall <source>` is an alias for `pi remove <source>`.
 - `pi update --self`, `pi update self`, and `pi update pi` are aliases for `pi update`.
 - `pi update --extension <source>` is an alias for `pi update <source>`.
+- `pi install` shows a capability preview first and runs the package's extension code to build it. `-y`, `--yes` installs without asking; `--no-preview` skips the preview. See [Preview a package's capabilities](packages.md#preview-a-packages-capabilities).
+- `pi info <source> --json` prints the capability inventory and conflicts as JSON.
 - `-a`, `--approve` trusts project-local files for one command. `-na`, `--no-approve` ignores trust-gated project-local files.
 - Append `-h` or `--help` to a command for its exact usage and option constraints.
 

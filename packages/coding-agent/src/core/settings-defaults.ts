@@ -27,6 +27,7 @@ export const SETTINGS_DEFAULTS = {
 	hideThinkingBlock: false,
 	quietStartup: false,
 	defaultProjectTrust: "ask",
+	installPreview: "always",
 	collapseChangelog: false,
 	enableAnalytics: false,
 	enableSkillCommands: true,

@@ -255,6 +255,24 @@
       "description": "Global setting only.",
       "default": "ask"
     },
+    "installPreview": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "always"
+        },
+        {
+          "type": "string",
+          "const": "conflicts-only"
+        },
+        {
+          "type": "string",
+          "const": "never"
+        }
+      ],
+      "description": "Capability preview before `pi install` adds a package: \"always\" shows it, \"conflicts-only\" shows it only when the package conflicts with the current setup, \"never\" skips it (the package's code then does not run at install time).",
+      "default": "always"
+    },
     "shellCommandPrefix": {
       "type": "string",
       "description": "Prefix prepended to every bash command, for example to enable shell aliases."

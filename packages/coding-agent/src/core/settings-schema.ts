@@ -299,6 +299,13 @@ export const SettingsSchema = Type.Object(
 				default: SETTINGS_DEFAULTS.defaultProjectTrust,
 			}),
 		),
+		installPreview: Type.Optional(
+			Type.Union([Type.Literal("always"), Type.Literal("conflicts-only"), Type.Literal("never")], {
+				description:
+					'Capability preview before `pi install` adds a package: "always" shows it, "conflicts-only" shows it only when the package conflicts with the current setup, "never" skips it (the package\'s code then does not run at install time).',
+				default: SETTINGS_DEFAULTS.installPreview,
+			}),
+		),
 		shellCommandPrefix: Type.Optional(
 			Type.String({ description: "Prefix prepended to every bash command, for example to enable shell aliases." }),
 		),
@@ -508,6 +515,7 @@ export interface NoticeSettings extends Static<typeof NoticeSettingsSchema> {}
 export type CodemodeMode = Static<typeof CodemodeModeSchema>;
 export interface CodemodeSettings extends Static<typeof CodemodeSettingsSchema> {}
 export type DefaultProjectTrust = NonNullable<SettingsInput["defaultProjectTrust"]>;
+export type InstallPreviewMode = NonNullable<SettingsInput["installPreview"]>;
 export type QuietStartup = NonNullable<SettingsInput["quietStartup"]>;
 export type TransportSetting = NonNullable<SettingsInput["transport"]>;
 export type SessionShareDestination = NonNullable<SettingsInput["sessionShareDestination"]>;

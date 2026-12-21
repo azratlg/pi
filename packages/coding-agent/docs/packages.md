@@ -30,6 +30,39 @@ pi -e npm:@example/pi-tools
 
 Pi caches `-e` packages under `~/.pi/agent/tmp/extensions/` and checks them on every start and `/reload`. An npm package is reinstalled when the registry has a newer version that matches the specification. A version pinned to an exact number, such as `@1.2.3`, is not checked. A git package is fetched and reset to the remote branch or ref. A ref that is a commit hash already checked out is not fetched. If the check fails or offline mode is on, Pi loads the cached copy.
 
+## Preview a package's capabilities
+
+`pi info <source>` shows what a package adds to your agent without adding it to settings, and `pi install <source>` shows the same preview before it writes settings:
+
+```text
+  pi-subagents 2.3.1 · scanned locally with pi 1.10.0 on 2026-12-21 (complete)
+
+  Adds        3 tools · 2 commands · 0 shortcuts · 1 skill
+  Context     ~1.4k tokens per request (approx.); tools and skills now add ~9.8k → ~11.2k
+  Hooks       Observes only: agent_end
+
+  ! Conflict  /agents is already provided by npm:pi-crew: Pi renames both, for example /name:1 and /name:2
+
+  This is an inventory, not a security review. Read the source before installing.
+```
+
+The preview lists:
+
+- **Registrations**: tools (with exposure, namespace and the author's read-only hint), commands, shortcuts, flags, providers, MCP servers, skills, prompt templates and themes.
+- **Hooks**, grouped by what a handler can change, highest impact first: every model request (`before_provider_request`, `context`, `before_agent_start`, ...), tool calls and their results (`tool_call`, `tool_result`, `user_bash`), user input and messages, session operations, or "observes only".
+- **Context cost**: approximate tokens added to every request by tool schemas declared to the model and skill entries, estimated as characters / 4. The current setup's figure includes the built-in tools the session starts with (`defaultTools`, else `read`, `bash`, `edit`, `write`). The new total counts each tool and skill name once, since a package tool replaces a built-in tool of its name and only one of two same-named tools reaches the model. Real cost varies by provider and tokenizer.
+- **Conflicts** with the current setup: the same tool, command, shortcut, flag, provider, MCP server, skill, prompt or theme name, and overrides of built-in tools, slash commands and keybindings.
+- **Scan status**: the Pi version and date of the scan (shown in your time zone; the JSON `scannedAt` is an ISO 8601 UTC timestamp), and `partial` when an extension failed to load or handles `session_start` or `resources_discover`, after which it may register more.
+
+To build the preview, Pi loads the package as `pi -e` does: npm and git sources are fetched into the `-e` cache, and **the package's extension code runs** in the `pi` process. Registrations an extension makes later, for example inside a command or after a network call, are not seen. pi.dev does not publish inventories; every scan is local.
+
+In a terminal, `pi install` then asks: `[I]nstall`, `[S]kip conflicting items`, `[D]etails` or `[C]ancel`. Skipping writes `-path` filters (see [Select package resources](#select-package-resources)) that exclude the package files providing the conflicting items. A filter works per file, so it also skips the other items of that file; the preview lists them. A single-file source cannot be filtered.
+
+- `pi install <source> --yes` shows the preview and installs without asking. Without a terminal, `pi install` never asks.
+- `pi install <source> --no-preview` installs without building a preview, so no package code runs at install time.
+- The `installPreview` setting sets the default: `"always"` (default), `"conflicts-only"`, or `"never"`.
+- `pi info <source> --json` prints `{ "inventory": ..., "conflicts": [...] }` for scripts and package browsers. The inventory carries `schemaVersion`; a field that changes meaning bumps it.
+
 ## Choose a source
 
 | Source | Example | Behavior |

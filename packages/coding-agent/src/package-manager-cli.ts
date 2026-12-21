@@ -14,6 +14,13 @@ import { ModelsError } from "@earendil-works/pi-ai";
 import { Markdown, type MarkdownTheme } from "@earendil-works/pi-tui";
 import chalk from "chalk";
 import lockfile from "proper-lockfile";
+import {
+	formatExclusions,
+	formatInventoryDetails,
+	formatInventorySummary,
+	LOCAL_SCAN_NOTICE,
+	promptPreviewAction,
+} from "./cli/capability-preview.ts";
 import { selectConfig } from "./cli/config-selector.ts";
 import { createProjectTrustContext } from "./cli/project-trust.ts";
 import {
@@ -32,6 +39,17 @@ import {
 	type SelfUpdatePackageTarget,
 	VERSION,
 } from "./config.ts";
+import {
+	type CapabilityConflict,
+	type ConflictExclusions,
+	findConflicts,
+	getConflictExclusions,
+} from "./core/capability-diff.ts";
+import {
+	type CapabilityInventory,
+	collectCurrentInventory,
+	collectPackageInventory,
+} from "./core/capability-inventory.ts";
 import type { InlineExtension } from "./core/extensions/types.ts";
 import { ModelRuntime } from "./core/model-runtime.ts";
 import { DefaultPackageManager, isOfflineModeEnabled } from "./core/package-manager.ts";
@@ -49,7 +67,7 @@ import {
 	quarantineWindowsNativeDependencies,
 } from "./utils/windows-self-update.ts";
 
-export type PackageCommand = "install" | "remove" | "update" | "list";
+export type PackageCommand = "install" | "remove" | "update" | "list" | "info";
 
 type UpdateTarget = { type: "all" } | { type: "self" } | { type: "extensions"; source?: string } | { type: "models" };
 
@@ -297,6 +315,12 @@ interface PackageCommandOptions {
 	showExtensionsSkippedNote: boolean;
 	local: boolean;
 	force: boolean;
+	/** `info --json`: print the inventory and conflicts as JSON. */
+	json: boolean;
+	/** `install --yes`: show the preview but do not ask. */
+	yes: boolean;
+	/** `install --no-preview`: install without building a preview. */
+	noPreview: boolean;
 	projectTrustOverride?: boolean;
 	help: boolean;
 	invalidOption?: string;
@@ -318,7 +342,9 @@ function reportSettingsErrors(settingsManager: SettingsManager, context: string)
 function getPackageCommandUsage(command: PackageCommand): string {
 	switch (command) {
 		case "install":
-			return `${APP_NAME} install <source> [-l] [--approve|--no-approve]`;
+			return `${APP_NAME} install <source> [-l] [-y|--yes] [--no-preview] [--approve|--no-approve]`;
+		case "info":
+			return `${APP_NAME} info <source> [--json] [--approve|--no-approve]`;
 		case "remove":
 			return `${APP_NAME} remove <source> [-l] [--approve|--no-approve]`;
 		case "update":
@@ -353,8 +379,15 @@ function printPackageCommandHelp(command: PackageCommand): void {
 
 Install a package and add it to settings.
 
+Before adding it, shows a capability preview: what the package registers, the
+approximate context cost, its hooks, and conflicts with your current setup.
+Building the preview loads the package and runs its extension code.
+The installPreview setting chooses always, conflicts-only or never.
+
 Options:
   -l, --local       Install project-locally (${CONFIG_DIR_NAME}/settings.json)
+  -y, --yes         Show the preview but install without asking
+  --no-preview      Install without building a preview
   -a, --approve     Trust project-local files for this command
   -na, --no-approve Ignore project-local files for this command
 
@@ -411,6 +444,27 @@ Short forms:
 `);
 			return;
 
+		case "info":
+			console.log(`${chalk.bold("Usage:")}
+  ${getPackageCommandUsage("info")}
+
+Show what a package registers without adding it to settings: tools, commands,
+shortcuts, flags, providers, MCP servers, hooks, skills, prompts, themes, the
+approximate context cost, and conflicts with your current setup.
+npm and git sources are fetched into the temporary cache, as with -e.
+This loads the package and runs its extension code.
+
+Options:
+  --json            Print the inventory and conflicts as JSON
+  -a, --approve     Trust project-local files for this command
+  -na, --no-approve Ignore project-local files for this command
+
+Examples:
+  ${APP_NAME} info npm:@foo/bar
+  ${APP_NAME} info ./local/path --json
+`);
+			return;
+
 		case "list":
 			console.log(`${chalk.bold("Usage:")}
   ${getPackageCommandUsage("list")}
@@ -430,7 +484,13 @@ function parsePackageCommand(args: string[]): PackageCommandOptions | undefined 
 	let command: PackageCommand | undefined;
 	if (rawCommand === "uninstall") {
 		command = "remove";
-	} else if (rawCommand === "install" || rawCommand === "remove" || rawCommand === "update" || rawCommand === "list") {
+	} else if (
+		rawCommand === "install" ||
+		rawCommand === "remove" ||
+		rawCommand === "update" ||
+		rawCommand === "list" ||
+		rawCommand === "info"
+	) {
 		command = rawCommand;
 	}
 	if (!command) {
@@ -439,6 +499,9 @@ function parsePackageCommand(args: string[]): PackageCommandOptions | undefined 
 
 	let local = false;
 	let force = false;
+	let json = false;
+	let yes = false;
+	let noPreview = false;
 	let projectTrustOverride: boolean | undefined;
 	let help = false;
 	let invalidOption: string | undefined;
@@ -464,6 +527,26 @@ function parsePackageCommand(args: string[]): PackageCommandOptions | undefined 
 				local = true;
 			} else {
 				invalidOption = invalidOption ?? arg;
+			}
+			continue;
+		}
+
+		if (arg === "--json") {
+			if (command === "info") {
+				json = true;
+			} else {
+				invalidOption = invalidOption ?? arg;
+			}
+			continue;
+		}
+
+		if (arg === "-y" || arg === "--yes" || arg === "--no-preview") {
+			if (command !== "install") {
+				invalidOption = invalidOption ?? arg;
+			} else if (arg === "--no-preview") {
+				noPreview = true;
+			} else {
+				yes = true;
 			}
 			continue;
 		}
@@ -616,6 +699,9 @@ function parsePackageCommand(args: string[]): PackageCommandOptions | undefined 
 		showExtensionsSkippedNote,
 		local,
 		force,
+		json,
+		yes,
+		noPreview,
 		projectTrustOverride,
 		help,
 		invalidOption,
@@ -1053,6 +1139,86 @@ export async function handleConfigCommand(
 	process.exit(0);
 }
 
+interface CapabilityScanContext {
+	cwd: string;
+	agentDir: string;
+	settingsManager: SettingsManager;
+	packageManager: DefaultPackageManager;
+	extensionFactories?: InlineExtension[];
+}
+
+interface CapabilityScan {
+	incoming: CapabilityInventory;
+	current: CapabilityInventory;
+	conflicts: CapabilityConflict[];
+}
+
+/** Inventory of `source`, of the current setup, and their conflicts. Runs the package's extension code. */
+async function scanCapabilities(
+	source: string,
+	context: CapabilityScanContext,
+	options: { local?: boolean } = {},
+): Promise<CapabilityScan> {
+	const incoming = await collectPackageInventory(source, context);
+	const current = await collectCurrentInventory(context);
+	// A reinstall must not report the package's own configured copy as a conflict.
+	const configured = context.packageManager.findConfiguredSource(source, options);
+	return { incoming, current, conflicts: findConflicts(incoming, current, configured) };
+}
+
+type InstallDecision =
+	| { kind: "install" }
+	| { kind: "skip-conflicts"; exclusions: ConflictExclusions }
+	| { kind: "cancel" };
+
+/** Show the capability preview for `pi install` and ask what to do when a terminal is attached. */
+async function runInstallPreview(
+	source: string,
+	options: PackageCommandOptions,
+	context: CapabilityScanContext,
+): Promise<InstallDecision> {
+	const mode = context.settingsManager.getInstallPreview();
+	if (options.noPreview || mode === "never") return { kind: "install" };
+
+	console.log(chalk.dim(LOCAL_SCAN_NOTICE));
+	let scan: CapabilityScan;
+	try {
+		scan = await scanCapabilities(source, context, { local: options.local });
+	} catch (error: unknown) {
+		// The preview only informs; it never blocks an install the user asked for.
+		const message = error instanceof Error ? error.message : String(error);
+		console.error(chalk.yellow(`Warning: no capability preview: ${message}`));
+		return { kind: "install" };
+	}
+	if (mode === "conflicts-only" && scan.conflicts.length === 0) return { kind: "install" };
+
+	console.log();
+	console.log(formatInventorySummary(scan.incoming, scan.conflicts, scan.current).join("\n"));
+	console.log();
+	if (options.yes || getCommandAppMode() !== "interactive") return { kind: "install" };
+
+	const exclusions = getConflictExclusions(scan.incoming, scan.conflicts);
+	const canSkip =
+		exclusions.extensions.length + exclusions.skills.length + exclusions.prompts.length + exclusions.themes.length >
+		0;
+	for (;;) {
+		const action = await promptPreviewAction(canSkip);
+		switch (action) {
+			case "install":
+				return { kind: "install" };
+			case "cancel":
+				return { kind: "cancel" };
+			case "details":
+				console.log(formatInventoryDetails(scan.incoming).join("\n"));
+				console.log();
+				break;
+			case "skip":
+				console.log(formatExclusions(exclusions).join("\n"));
+				return { kind: "skip-conflicts", exclusions };
+		}
+	}
+}
+
 export async function handlePackageCommand(
 	args: string[],
 	runtimeOptions: PackageCommandRuntimeOptions = {},
@@ -1096,7 +1262,7 @@ export async function handlePackageCommand(
 	}
 
 	const source = options.source;
-	if ((options.command === "install" || options.command === "remove") && !source) {
+	if ((options.command === "install" || options.command === "remove" || options.command === "info") && !source) {
 		console.error(chalk.red(`Missing ${options.command} source.`));
 		console.error(chalk.dim(`Usage: ${getPackageCommandUsage(options.command)}`));
 		process.exitCode = 1;
@@ -1152,10 +1318,54 @@ export async function handlePackageCommand(
 
 	try {
 		switch (options.command) {
-			case "install":
+			case "install": {
+				const decision = await runInstallPreview(source!, options, {
+					cwd,
+					agentDir,
+					settingsManager,
+					packageManager,
+					extensionFactories: runtimeOptions.extensionFactories,
+				});
+				if (decision.kind === "cancel") {
+					console.log(chalk.dim(`Cancelled. ${source} was not installed.`));
+					return true;
+				}
 				await packageManager.installAndPersist(source!, { local: options.local });
+				const filtered =
+					decision.kind === "skip-conflicts" &&
+					packageManager.addPackageExclusions(source!, decision.exclusions, { local: options.local });
+				// Settings writes are queued and main() exits right after this command returns.
+				await settingsManager.flush();
+				reportSettingsErrors(settingsManager, "package command");
+				if (filtered) {
+					console.log(chalk.dim("Wrote resource filters that skip the conflicting items."));
+				} else if (decision.kind === "skip-conflicts") {
+					console.error(
+						chalk.yellow(`Warning: no settings entry for ${source}; the conflicting items still load.`),
+					);
+				}
 				console.log(chalk.green(`Installed ${source}`));
 				return true;
+			}
+
+			case "info": {
+				console.error(chalk.dim(LOCAL_SCAN_NOTICE));
+				const scan = await scanCapabilities(source!, {
+					cwd,
+					agentDir,
+					settingsManager,
+					packageManager,
+					extensionFactories: runtimeOptions.extensionFactories,
+				});
+				if (options.json) {
+					console.log(JSON.stringify({ inventory: scan.incoming, conflicts: scan.conflicts }, null, 2));
+					return true;
+				}
+				console.log(formatInventorySummary(scan.incoming, scan.conflicts, scan.current).join("\n"));
+				console.log();
+				console.log(formatInventoryDetails(scan.incoming).join("\n"));
+				return true;
+			}
 
 			case "remove": {
 				const removed = await packageManager.removeAndPersist(source!, { local: options.local });
